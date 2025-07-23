@@ -1,0 +1,8 @@
+onlyBuiltDependencies:
+  - '@biomejs/biome'
+  - sharp
+  - sodium-native
+  - zeromq
+
+overrides:
+  '@dank074/discord-video-stream': link:../../../AppData/Local/pnpm/global/5/node_modules/@dank074/discord-video-stream

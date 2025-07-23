@@ -13,6 +13,7 @@
         "access": "public"
     },
     "dependencies": {
+        "@dank074/discord-video-stream": "link:../../../AppData/Local/pnpm/global/5/node_modules/@dank074/discord-video-stream",
         "@lng2004/libav.js-variant-webcodecs-avf-with-decoders": "6.5.7-o3",
         "debug-level": "^3.2.1",
         "fluent-ffmpeg": "^2.1.3",

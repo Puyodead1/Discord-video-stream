@@ -1,6 +1,6 @@
+import { Streamer, playStream, prepareStream } from "@dank074/discord-video-stream";
 import { Client, StageChannel } from "discord.js-selfbot-v13";
-import { Streamer, Utils, prepareStream, playStream } from "@dank074/discord-video-stream";
-import config from "./config.json" with {type: "json"};
+import config from "./config.json" with { type: "json" };
 
 const streamer = new Streamer(new Client());
 
@@ -14,46 +14,13 @@ let controller: AbortController;
 // message event
 streamer.client.on("messageCreate", async (msg) => {
     if (msg.author.bot) return;
+    if (!msg.guild) return; // Ignore DMs
 
     if (!config.acceptedAuthors.includes(msg.author.id)) return;
 
     if (!msg.content) return;
 
     if (msg.content.startsWith("$play-live")) {
-        const args = parseArgs(msg.content)
-        if (!args) return;
-
-        const channel = msg.author.voice?.channel;
-
-        if(!channel) return;
-
-        console.log(`Attempting to join voice channel ${msg.guildId}/${channel.id}`);
-        await streamer.joinVoice(msg.guildId!, channel.id);
-
-        if (channel instanceof StageChannel)
-        {
-            await streamer.client.user?.voice?.setSuppressed(false);
-        }
-
-        controller?.abort();
-        controller = new AbortController();
-
-        const { command, output } = prepareStream(args.url, {
-            width: config.streamOpts.width,
-            height: config.streamOpts.height,
-            frameRate: config.streamOpts.fps,
-            bitrateVideo: config.streamOpts.bitrateKbps,
-            bitrateVideoMax: config.streamOpts.maxBitrateKbps,
-            hardwareAcceleratedDecoding: config.streamOpts.hardware_acceleration,
-            videoCodec: Utils.normalizeVideoCodec(config.streamOpts.videoCodec)
-        }, controller.signal);
-        command.on("error", (err) => {
-            console.log("An error happened with ffmpeg");
-            console.log(err);
-        });
-        await playStream(output, streamer, undefined, controller.signal)
-            .catch(() => controller.abort());
-    } else if (msg.content.startsWith("$play-cam")) {
         const args = parseArgs(msg.content);
         if (!args) return;
 
@@ -62,35 +29,36 @@ streamer.client.on("messageCreate", async (msg) => {
         if (!channel) return;
 
         console.log(`Attempting to join voice channel ${msg.guildId}/${channel.id}`);
-        const vc = await streamer.joinVoice(msg.guildId!, channel.id);
+        await streamer.joinVoice(msg.guildId!, channel.id);
 
-        if (channel instanceof StageChannel)
-        {
+        if (channel instanceof StageChannel) {
             await streamer.client.user?.voice?.setSuppressed(false);
         }
 
         controller?.abort();
         controller = new AbortController();
 
-        const { command, output } = prepareStream(args.url, {
-            width: config.streamOpts.width,
-            height: config.streamOpts.height,
-            frameRate: config.streamOpts.fps,
-            bitrateVideo: config.streamOpts.bitrateKbps,
-            bitrateVideoMax: config.streamOpts.maxBitrateKbps,
-            hardwareAcceleratedDecoding: config.streamOpts.hardware_acceleration,
-            videoCodec: Utils.normalizeVideoCodec(config.streamOpts.videoCodec)
-        }, controller.signal)
-        command.on("error", (err) => {
-            console.log("An error happened with ffmpeg");
-            console.log(err);
-        });
-        await playStream(output, streamer, undefined, controller.signal)
-            .catch(() => controller.abort());
+        const stream = prepareStream(
+            args.url,
+            {
+                useVLC: true,
+                bitrateVideo: 2000,
+                bitrateAudio: 128,
+                // width: 640,
+                // height: 360,
+                videoCodec: "H264",
+            },
+            controller.signal
+        );
+        // command.on("error", (err) => {
+        //     console.log("An error happened with ffmpeg");
+        //     console.log(err);
+        // });
+        await playStream(stream.output, streamer, undefined, controller.signal).catch(() => controller.abort());
     } else if (msg.content.startsWith("$disconnect")) {
         controller?.abort();
         streamer.leaveVoice();
-    } else if(msg.content.startsWith("$stop-stream")) {
+    } else if (msg.content.startsWith("$stop-stream")) {
         controller?.abort();
     }
 });
@@ -104,9 +72,9 @@ function parseArgs(message: string): Args | undefined {
 
     const url = args[1];
 
-    return { url }
+    return { url };
 }
 
 type Args = {
     url: string;
-}
+};
