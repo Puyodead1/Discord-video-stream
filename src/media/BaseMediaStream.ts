@@ -1,8 +1,8 @@
-import { Log } from "debug-level";
-import { setTimeout } from "node:timers/promises";
-import { Writable } from "node:stream";
-import { combineLoHi } from "./utils.js";
 import type { Packet } from "@lng2004/libav.js-variant-webcodecs-avf-with-decoders";
+import { Log } from "debug-level";
+import { Writable } from "node:stream";
+import { setTimeout } from "node:timers/promises";
+import { combineLoHi } from "./utils.js";
 
 export class BaseMediaStream extends Writable {
     private _pts?: number;
@@ -18,7 +18,7 @@ export class BaseMediaStream extends Writable {
     private _syncStream?: BaseMediaStream;
 
     constructor(type: string, noSleep = false) {
-        super({ objectMode: true, highWaterMark: 0 });
+        super({ objectMode: true, highWaterMark: 4 }); // Increase buffer size to reduce rubberbanding
         this._loggerSend = new Log(`stream:${type}:send`);
         this._loggerSync = new Log(`stream:${type}:sync`);
         this._loggerSleep = new Log(`stream:${type}:sleep`);
@@ -30,18 +30,14 @@ export class BaseMediaStream extends Writable {
     }
     set sync(val: boolean) {
         this._sync = val;
-        if (val)
-            this._loggerSync.debug("Sync enabled");
-        else
-            this._loggerSync.debug("Sync disabled");
+        if (val) this._loggerSync.debug("Sync enabled");
+        else this._loggerSync.debug("Sync disabled");
     }
     get syncStream() {
         return this._syncStream;
     }
-    set syncStream(stream: BaseMediaStream | undefined)
-    {
-        if (stream !== undefined && this === stream.syncStream)
-            throw new Error("Cannot sync 2 streams with eachother");
+    set syncStream(stream: BaseMediaStream | undefined) {
+        if (stream !== undefined && this === stream.syncStream) throw new Error("Cannot sync 2 streams with eachother");
         this._syncStream = stream;
     }
     get noSleep(): boolean {
@@ -49,8 +45,7 @@ export class BaseMediaStream extends Writable {
     }
     set noSleep(val: boolean) {
         this._noSleep = val;
-        if (!val)
-            this.resetTimingCompensation();
+        if (!val) this.resetTimingCompensation();
     }
     get pts(): number | undefined {
         return this._pts;
@@ -59,17 +54,14 @@ export class BaseMediaStream extends Writable {
         return this._syncTolerance;
     }
     set syncTolerance(n: number) {
-        if (n < 0)
-            return;
+        if (n < 0) return;
         this._syncTolerance = n;
     }
-    protected async _sendFrame(frame: Buffer, frametime: number): Promise<void>
-    {
+    protected async _sendFrame(frame: Buffer, frametime: number): Promise<void> {
         throw new Error("Not implemented");
     }
     private ptsDelta() {
-        if (this.pts !== undefined && this.syncStream?.pts !== undefined)
-            return this.pts - this.syncStream.pts;
+        if (this.pts !== undefined && this.syncStream?.pts !== undefined) return this.pts - this.syncStream.pts;
         return undefined;
     }
     private isAhead() {
@@ -86,83 +78,86 @@ export class BaseMediaStream extends Writable {
     async _write(frame: Packet, _: BufferEncoding, callback: (error?: Error | null) => void) {
         const { data, ptshi, pts, durationhi, duration, time_base_num, time_base_den } = frame;
         // biome-ignore lint/style/noNonNullAssertion: this will never happen with our media stream
-        const frametime = combineLoHi(durationhi!, duration!) / time_base_den! * time_base_num! * 1000;
+        const frametime = (combineLoHi(durationhi!, duration!) / time_base_den!) * time_base_num! * 1000;
 
         const start_sendFrame = performance.now();
         await this._sendFrame(Buffer.from(data), frametime);
         const end_sendFrame = performance.now();
 
         // biome-ignore lint/style/noNonNullAssertion: this will never happen with our media stream
-        this._pts = combineLoHi(ptshi!, pts!) / time_base_den! * time_base_num! * 1000;
+        this._pts = (combineLoHi(ptshi!, pts!) / time_base_den!) * time_base_num! * 1000;
         this.emit("pts", this._pts);
 
         const sendTime = end_sendFrame - start_sendFrame;
         const ratio = sendTime / frametime;
-        this._loggerSend.debug({
-            stats: {
-                pts: this._pts,
-                frame_size: data.length,
-                duration: sendTime,
-                frametime
-            }
-        }, `Frame sent in ${sendTime.toFixed(2)}ms (${(ratio * 100).toFixed(2)}% frametime)`);
-        if (ratio > 1)
-        {
-            this._loggerSend.warn({
-                frame_size: data.length,
-                duration: sendTime,
-                frametime
-            }, `Frame takes too long to send (${(ratio * 100).toFixed(2)}% frametime)`)
+        this._loggerSend.debug(
+            {
+                stats: {
+                    pts: this._pts,
+                    frame_size: data.length,
+                    duration: sendTime,
+                    frametime,
+                },
+            },
+            `Frame sent in ${sendTime.toFixed(2)}ms (${(ratio * 100).toFixed(2)}% frametime)`
+        );
+        if (ratio > 1) {
+            this._loggerSend.warn(
+                {
+                    frame_size: data.length,
+                    duration: sendTime,
+                    frametime,
+                },
+                `Frame takes too long to send (${(ratio * 100).toFixed(2)}% frametime)`
+            );
         }
 
         this._startTime ??= start_sendFrame;
         this._startPts ??= this._pts;
-        const sleep = Math.max(
-            0, this._pts - this._startPts + frametime - (end_sendFrame - this._startTime)
-        );
-        if (this._noSleep || sleep === 0)
-        {
+        const sleep = Math.max(0, this._pts - this._startPts + frametime - (end_sendFrame - this._startTime));
+        if (this._noSleep || sleep === 0) {
             callback(null);
-        }
-        else if (this.sync && this.isBehind())
-        {
-            this._loggerSync.debug({
-                stats: {
-                    pts: this.pts,
-                    pts_other: this.syncStream?.pts
-                }
-            }, "Stream is behind. Not sleeping for this frame");
-            this.resetTimingCompensation();
-            callback(null);
-        }
-        else if (this.sync && this.isAhead())
-        {
-            do
-            {
-                this._loggerSync.debug({
+        } else if (this.sync && this.isBehind()) {
+            this._loggerSync.debug(
+                {
                     stats: {
                         pts: this.pts,
                         pts_other: this.syncStream?.pts,
-                        frametime
-                    }
-                }, `Stream is ahead. Waiting for ${frametime}ms`);
-                await setTimeout(frametime);
-            }
-            while (this.sync && this.isAhead());
+                    },
+                },
+                "Stream is behind. Not sleeping for this frame"
+            );
             this.resetTimingCompensation();
             callback(null);
-        }
-        else
-        {
-            this._loggerSleep.debug({
-                stats: {
-                    pts: this._pts,
-                    startPts: this._startPts,
-                    time: end_sendFrame,
-                    startTime: this._startTime,
-                    frametime
-                }
-            }, `Sleeping for ${sleep}ms`);
+        } else if (this.sync && this.isAhead()) {
+            do {
+                this._loggerSync.debug(
+                    {
+                        stats: {
+                            pts: this.pts,
+                            pts_other: this.syncStream?.pts,
+                            frametime,
+                        },
+                    },
+                    `Stream is ahead. Waiting for ${frametime}ms`
+                );
+                await setTimeout(frametime);
+            } while (this.sync && this.isAhead());
+            this.resetTimingCompensation();
+            callback(null);
+        } else {
+            this._loggerSleep.debug(
+                {
+                    stats: {
+                        pts: this._pts,
+                        startPts: this._startPts,
+                        time: end_sendFrame,
+                        startTime: this._startTime,
+                        frametime,
+                    },
+                },
+                `Sleeping for ${sleep}ms`
+            );
             setTimeout(sleep).then(() => callback(null));
         }
     }

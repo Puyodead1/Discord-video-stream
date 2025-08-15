@@ -44,9 +44,12 @@ streamer.client.on("messageCreate", async (msg) => {
                 useVLC: true,
                 bitrateVideo: 2000,
                 bitrateAudio: 128,
-                // width: 640,
-                // height: 360,
+                width: 1920,
+                height: 1080,
+                frameRate: 29.97,
                 videoCodec: "H264",
+                minimizeLatency: true, // Enable latency optimization
+                hardwareAcceleratedDecoding: true
             },
             controller.signal
         );
@@ -54,7 +57,10 @@ streamer.client.on("messageCreate", async (msg) => {
         //     console.log("An error happened with ffmpeg");
         //     console.log(err);
         // });
-        await playStream(stream.output, streamer, undefined, controller.signal).catch(() => controller.abort());
+        await playStream(stream.output, streamer, {
+            type: "go-live", // Force camera mode for now to avoid go-live issues
+            readrateInitialBurst: 1 // Reduce initial burst to 1 second
+        }, controller.signal).catch(() => controller.abort());
     } else if (msg.content.startsWith("$disconnect")) {
         controller?.abort();
         streamer.leaveVoice();

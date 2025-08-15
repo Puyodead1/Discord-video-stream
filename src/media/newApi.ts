@@ -146,15 +146,30 @@ function createVLCCommand(input: string, options: EncoderOptions, cancelSignal?:
 
     if (options.frameRate) {
         transcodeOptions.push(`fps=${options.frameRate}`);
+        transcodeOptions.push(`vf=fps=${options.frameRate}`); // Force frame rate conversion
+    } else {
+        transcodeOptions.push("fps=25"); // Default to 25fps if not specified
+        transcodeOptions.push("vf=fps=25"); // Force 25fps conversion
     }
 
     // Add important H.264 options for streaming compatibility
     if (options.videoCodec.toLowerCase() === "h264") {
-        transcodeOptions.push("keyint=30"); // Keyframe every 30 frames
+        transcodeOptions.push("keyint=30"); // Keyframe every 30 frames (1 second at 30fps)
         transcodeOptions.push("bframes=0"); // No B-frames for lower latency
+        transcodeOptions.push("profile=baseline"); // Use baseline profile for compatibility
+        transcodeOptions.push("level=3.1"); // Specify H.264 level
     }
 
-    // Audio options - disable audio for testing
+    // // Audio options
+    // if (options.includeAudio) {
+    //     transcodeOptions.push("acodec=opus");
+    //     transcodeOptions.push(`ab=${options.bitrateAudio}`);
+    //     transcodeOptions.push("channels=2");
+    //     transcodeOptions.push("samplerate=48000");
+    // } else {
+    //     transcodeOptions.push("acodec=none");
+    // }
+
     transcodeOptions.push("acodec=none");
 
     // Build VLC arguments
@@ -179,7 +194,10 @@ function createVLCCommand(input: string, options: EncoderOptions, cancelSignal?:
             "--live-caching=0",
             "--disc-caching=300", // Small cache for DVD (can't be 0)
             "--network-caching=0",
-            "--sout-mux-caching=0"
+            "--sout-mux-caching=0",
+            "--sout-transcode-threads=1", // Use single thread for consistent timing
+            "--no-drop-late-frames", // Don't drop frames to maintain timing
+            "--no-skip-frames" // Don't skip frames to maintain timing
         );
     }
 
@@ -272,14 +290,14 @@ function createVLCCommand(input: string, options: EncoderOptions, cancelSignal?:
         });
 
         // Timeout handling for stuck processes - increased timeout
-        const timeout = setTimeout(() => {
-            if (!vlcProcess.killed) {
-                console.warn("VLC process seems stuck, terminating...");
-                vlcProcess.kill("SIGTERM");
-            }
-        }, 60000); // 60 second timeout instead of 30
+        // const timeout = setTimeout(() => {
+        //     if (!vlcProcess.killed) {
+        //         console.warn("VLC process seems stuck, terminating...");
+        //         vlcProcess.kill("SIGTERM");
+        //     }
+        // }, 60000); // 60 second timeout instead of 30
 
-        vlcProcess.on("exit", () => clearTimeout(timeout));
+        // vlcProcess.on("exit", () => clearTimeout(timeout));
     });
 
     promise.catch(() => {});
@@ -693,7 +711,7 @@ export async function playStream(
         fps: mergedOptions.frameRate,
     });
 
-    const vStream = new VideoStream(udp);
+    const vStream = new VideoStream(udp, false); // Don't disable sleep completely
 
     video.stream.pipe(vStream);
     if (audio) {
@@ -713,6 +731,10 @@ export async function playStream(
             };
             vStream.on("pts", stopBurst);
         }
+    } else {
+        // For video-only streams, use controlled timing instead of no sleep
+        vStream.noSleep = false;
+        vStream.sync = true;
     }
     if (mergedOptions.streamPreview && mergedOptions.type === "go-live") {
         (async () => {
